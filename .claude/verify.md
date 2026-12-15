@@ -45,15 +45,18 @@ Der Tag entspricht exakt der Manifest-Version.
 
 ## Ausrollen
 
-Ordner `custom_components/homematicip_local` auf die Testinstanz legen, HA neu starten. Auf der
-Produktivinstanz nicht vor dem Neuaufbau: Der Marketplace führt dort das Original und würde den Fork beim nächsten
-Update überschreiben.
+Über den Marketplace, nie den Ordner von Hand ablegen (sonst zeigt der Marketplace einen falschen Stand und spielt
+beim nächsten Update seinen eigenen ein): Tag `<version>` auf `mh` pushen, GitHub-Release dazu anlegen (kein
+Pre-Release, sonst nimmt der Marketplace den Standard-Branch `main` = Upstream-Beta), auf der Testinstanz
+`martinhoess/homematicip_local` als Custom Repository auf die neue Version setzen, Eintrag neu laden oder HA neu
+starten. Auf der Produktivinstanz nicht vor dem Neuaufbau: Dort führt der Marketplace das Original und würde den Fork
+beim nächsten Update überschreiben.
 
 ## Live-Beleg
 
 Auf einer Instanz mit Eintrag gegen die CCU:
 
 1. Optionen → Erweitert: „Virtuelle Fernbedienungen erstellen“ steht da, Vorgabe an.
-2. Ausschalten, Eintrag lädt neu: keine Geräte mit Modell `HM-RCV-50`/`HmIP-RCV-50` mehr, keine Entitäten mehr an den
+2. Ausschalten, Eintrag lädt neu: keine Geräte mit Modell `HM-RCV-50`/`HMW-RCV-50`/`HmIP-RCV-50` mehr, keine Entitäten mehr an den
    Adressen `BidCoS-RF` und `HmIP-RCV-1` (auf der Produktivinstanz vorher 200 Buttons und 100 Events), `system_log/list` ohne Fehler von `homematicip_local`.
 3. Wieder einschalten: Geräte und Entitäten kommen zurück (Buttons deaktiviert wie bei Upstream).
