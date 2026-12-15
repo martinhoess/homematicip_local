@@ -39,6 +39,7 @@ from aiohomematic.const import (
     IDENTIFIER_SEPARATOR,
     IP_ANY_V4,
     PORT_ANY,
+    VIRTUAL_REMOTE_MODELS,
     CentralState,
     ClientState,
     DataPointCategory,
@@ -86,6 +87,7 @@ from .const import (
     CONF_ENABLE_SUB_DEVICES,
     CONF_ENABLE_SYSTEM_NOTIFICATIONS,
     CONF_ENABLE_SYSVAR_SCAN,
+    CONF_ENABLE_VIRTUAL_REMOTES,
     CONF_INSTANCE_NAME,
     CONF_INTERFACE,
     CONF_JSON_PORT,
@@ -112,6 +114,7 @@ from .const import (
     DEFAULT_ENABLE_MQTT,
     DEFAULT_ENABLE_SUB_DEVICES,
     DEFAULT_ENABLE_SYSTEM_NOTIFICATIONS,
+    DEFAULT_ENABLE_VIRTUAL_REMOTES,
     DEFAULT_LISTEN_ON_ALL_IP,
     DEFAULT_MQTT_PREFIX,
     DEFAULT_SYS_SCAN_INTERVAL,
@@ -237,6 +240,7 @@ class BaseControlUnit:
         self._enable_light_last_brightness: Final = control_config.enable_light_last_brightness
         self._enable_mqtt: Final = control_config.enable_mqtt
         self._enable_sub_devices: Final = control_config.enable_sub_devices
+        self._enable_virtual_remotes: Final = control_config.enable_virtual_remotes
         self._mqtt_prefix: Final = control_config.mqtt_prefix
         self._enable_system_notifications: Final = control_config.enable_system_notifications
         self._central: Final = central
@@ -448,11 +452,24 @@ class ControlUnit(BaseControlUnit):
         category: DataPointCategory | None = None,
     ) -> tuple[Any, ...]:
         """Return all new data points by type, optionally filtered by category."""
-        return self.central.query_facade.get_data_points(
-            data_point_type=data_point_type,
-            category=category,
-            exclude_no_create=True,
-            registered=False,
+        return self.filter_virtual_remotes(
+            data_points=self.central.query_facade.get_data_points(
+                data_point_type=data_point_type,
+                category=category,
+                exclude_no_create=True,
+                registered=False,
+            )
+        )
+
+    def filter_virtual_remotes(self, *, data_points: tuple[Any, ...]) -> tuple[Any, ...]:
+        """Return the data points without those of the virtual remotes if these are disabled."""
+        if self._enable_virtual_remotes:
+            return data_points
+        return tuple(
+            data_point
+            for data_point in data_points
+            # Hub data points carry no device.
+            if getattr(getattr(data_point, "device", None), "model", None) not in VIRTUAL_REMOTE_MODELS
         )
 
     def get_new_hub_data_points(
@@ -471,6 +488,8 @@ class ControlUnit(BaseControlUnit):
 
     async def start_central(self) -> None:
         """Start the central unit."""
+        if not self._enable_virtual_remotes:
+            self._async_remove_virtual_remotes_from_device_registry()
         # Subscribe to integration events
         _LOGGER.debug("Subscribing to integration events")
 
@@ -574,7 +593,10 @@ class ControlUnit(BaseControlUnit):
 
     @callback
     def _async_add_virtual_remotes_to_device_registry(self) -> None:
-        """Add the virtual remotes to device registry."""
+        """Add the virtual remotes to device registry, or remove them if they are disabled."""
+        if not self._enable_virtual_remotes:
+            self._async_remove_virtual_remotes_from_device_registry()
+            return
         if not self._central.client_coordinator.has_clients:
             _LOGGER.error(
                 "Cannot create ControlUnit %s virtual remote devices. No clients",
@@ -600,6 +622,14 @@ class ControlUnit(BaseControlUnit):
                 # Link to the Homematic control unit.
                 via_device_id=central_device_id,
             )
+
+    @callback
+    def _async_remove_virtual_remotes_from_device_registry(self) -> None:
+        """Remove the virtual remote devices; HA removes their entities, disabled ones included."""
+        device_registry = dr.async_get(self._hass)
+        for device in dr.async_entries_for_config_entry(device_registry, self._entry_id):
+            if device.model in VIRTUAL_REMOTE_MODELS:
+                device_registry.async_remove_device(device.id)
 
     @callback
     def _async_cleanup_orphaned_entity_registry_entries(self) -> None:
@@ -1183,8 +1213,8 @@ class ControlUnit(BaseControlUnit):
 
     async def _on_data_points_created(self, event: DataPointsCreatedEvent) -> None:
         """Handle data points created event from aiohomematic (Entity discovery)."""
-        for category, data_points in event.new_data_points.items():
-            if data_points and len(data_points) > 0:
+        for category, all_data_points in event.new_data_points.items():
+            if data_points := self.filter_virtual_remotes(data_points=tuple(all_data_points)):
                 async_dispatcher_send(
                     self._hass,
                     signal_new_data_point(entry_id=self._entry_id, platform=category),
@@ -1512,6 +1542,7 @@ class ControlConfig:
         self.enable_mqtt: Final[bool] = ac.get(CONF_ENABLE_MQTT, DEFAULT_ENABLE_MQTT)
         self._enable_program_scan: Final[bool] = ac.get(CONF_ENABLE_PROGRAM_SCAN, DEFAULT_ENABLE_PROGRAM_SCAN)
         self.enable_sub_devices: Final[bool] = ac.get(CONF_ENABLE_SUB_DEVICES, DEFAULT_ENABLE_SUB_DEVICES)
+        self.enable_virtual_remotes: Final[bool] = ac.get(CONF_ENABLE_VIRTUAL_REMOTES, DEFAULT_ENABLE_VIRTUAL_REMOTES)
         self.enable_system_notifications: Final[bool] = ac.get(
             CONF_ENABLE_SYSTEM_NOTIFICATIONS, DEFAULT_ENABLE_SYSTEM_NOTIFICATIONS
         )

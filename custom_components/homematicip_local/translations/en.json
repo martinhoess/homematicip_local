@@ -62,7 +62,8 @@
           "sysvar_markers": "System variable markers",
           "sysvar_scan_enabled": "Enable system variable import",
           "sysvar_scan_interval": "Scan interval (seconds)",
-          "use_group_channel_for_cover_state": "Report cover position from group channel"
+          "use_group_channel_for_cover_state": "Report cover position from group channel",
+          "virtual_remotes_enabled": "Create virtual remotes"
         },
         "data_description": {
           "callback_host": "IP address for CCU callbacks. Leave empty for auto-detection.",
@@ -82,7 +83,8 @@
           "sysvar_markers": "Filter system variables by marker in description (HAHM, HX, INTERNAL). Leave empty to import all variables.",
           "sysvar_scan_enabled": "Import CCU system variables as entities to read and write them from Home Assistant.",
           "sysvar_scan_interval": "Polling interval in seconds for system variables and programs (default: 30).",
-          "use_group_channel_for_cover_state": "Use the group channel to report cover position. Enable this for covers that report incorrect positions on their individual channels."
+          "use_group_channel_for_cover_state": "Use the group channel to report cover position. Enable this for covers that report incorrect positions on their individual channels.",
+          "virtual_remotes_enabled": "Creates the virtual remotes of the CCU (HM-RCV-50, HMW-RCV-50, HmIP-RCV-50) with their buttons and events. When disabled, they are not created and existing devices and entities are removed."
         },
         "description": "Step {step_current} of {step_total}: Configure advanced parameters",
         "title": "Advanced settings"
@@ -761,7 +763,8 @@
           "optional_settings": "Experimental features",
           "sub_devices_enabled": "Create sub-device entities",
           "un_ignore": "UN-IGNORE parameters",
-          "use_group_channel_for_cover_state": "Report cover position from group channel"
+          "use_group_channel_for_cover_state": "Report cover position from group channel",
+          "virtual_remotes_enabled": "Create virtual remotes"
         },
         "data_description": {
           "callback_host": "IP address for CCU callbacks. Leave empty for auto-detection.",
@@ -777,7 +780,8 @@
           "optional_settings": "Enable experimental features to try out new functionality. These features may change or be removed in future versions.",
           "sub_devices_enabled": "Splits devices with multiple channel groups into a main device with sub-devices. Entities are assigned to their corresponding sub-device based on channel group.",
           "un_ignore": "Re-enable hidden device parameters as entities. See documentation for available parameters.",
-          "use_group_channel_for_cover_state": "Use the group channel to report cover position. Enable this for covers that report incorrect positions on their individual channels."
+          "use_group_channel_for_cover_state": "Use the group channel to report cover position. Enable this for covers that report incorrect positions on their individual channels.",
+          "virtual_remotes_enabled": "Creates the virtual remotes of the CCU (HM-RCV-50, HMW-RCV-50, HmIP-RCV-50) with their buttons and events. When disabled, they are not created and existing devices and entities are removed."
         },
         "description": "Configure advanced settings including callbacks, MQTT and device options",
         "title": "Advanced settings"

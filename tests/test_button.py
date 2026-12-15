@@ -145,6 +145,7 @@ class TestCentralStateSignalWiring:
         control_unit._config = SimpleNamespace(backend=BACKEND_CCU)
         control_unit._subscription_group = MagicMock()
         control_unit._enable_mqtt = False
+        control_unit._enable_virtual_remotes = True
         control_unit._orphan_cleanup_unsub = None
         control_unit._async_signal_central_state_changed = Mock()
 

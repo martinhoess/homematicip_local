@@ -58,7 +58,8 @@
                     "sysvar_markers": "Systemvariablen-Marker", 
                     "sysvar_scan_enabled": "Systemvariablen-Import aktivieren", 
                     "sysvar_scan_interval": "Scan-Intervall (Sekunden)", 
-                    "use_group_channel_for_cover_state": "Cover-Position vom Gruppenkanal melden"
+                    "use_group_channel_for_cover_state": "Cover-Position vom Gruppenkanal melden", 
+                    "virtual_remotes_enabled": "Virtuelle Fernbedienungen erstellen"
                 }, 
                 "data_description": {
                     "callback_host": "IP-Adresse für CCU-Callbacks. Leer lassen für automatische Erkennung.", 
@@ -78,7 +79,8 @@
                     "sysvar_markers": "Systemvariablen nach Marker in der Beschreibung filtern (HAHM, HX, INTERNAL). Leer lassen um alle Variablen zu importieren.", 
                     "sysvar_scan_enabled": "CCU-Systemvariablen als Entitäten importieren, um sie aus Home Assistant zu lesen und zu schreiben.", 
                     "sysvar_scan_interval": "Abfrageintervall in Sekunden für Systemvariablen und Programme (Standard: 30).", 
-                    "use_group_channel_for_cover_state": "Gruppenkanal zur Meldung der Cover-Position verwenden. Aktivieren für Abdeckungen, die auf ihren Einzelkanälen falsche Positionen melden."
+                    "use_group_channel_for_cover_state": "Gruppenkanal zur Meldung der Cover-Position verwenden. Aktivieren für Abdeckungen, die auf ihren Einzelkanälen falsche Positionen melden.", 
+                    "virtual_remotes_enabled": "Legt die virtuellen Fernbedienungen der CCU (HM-RCV-50, HMW-RCV-50, HmIP-RCV-50) mit ihren Tasten und Ereignissen an. Wenn deaktiviert, entstehen sie nicht und vorhandene Geräte und Entitäten werden entfernt."
                 }, 
                 "description": "Schritt {step_current} von {step_total}: Erweiterte Parameter konfigurieren", 
                 "title": "Erweiterte Einstellungen"
@@ -766,7 +768,8 @@
                     "optional_settings": "Experimentelle Funktionen", 
                     "sub_devices_enabled": "Untergeräte-Entitäten erstellen", 
                     "un_ignore": "UN-IGNORE Parameter", 
-                    "use_group_channel_for_cover_state": "Cover-Position vom Gruppenkanal melden"
+                    "use_group_channel_for_cover_state": "Cover-Position vom Gruppenkanal melden", 
+                    "virtual_remotes_enabled": "Virtuelle Fernbedienungen erstellen"
                 }, 
                 "data_description": {
                     "callback_host": "IP-Adresse für CCU-Callbacks. Leer lassen für automatische Erkennung.", 
@@ -782,7 +785,8 @@
                     "optional_settings": "Experimentelle Funktionen aktivieren, um neue Funktionalitäten auszuprobieren. Diese Funktionen können sich ändern oder in zukünftigen Versionen entfernt werden.", 
                     "sub_devices_enabled": "Teilt Geräte mit mehreren Kanalgruppen in ein Hauptgerät mit Untergeräten auf. Entitäten werden basierend auf ihrer Kanalgruppe dem entsprechenden Untergerät zugeordnet.", 
                     "un_ignore": "Schau in die Dokumentation für Informationen über UN-IGNORE", 
-                    "use_group_channel_for_cover_state": "Gruppenkanal zur Meldung der Cover-Position verwenden. Aktivieren für Abdeckungen, die auf ihren Einzelkanälen falsche Positionen melden."
+                    "use_group_channel_for_cover_state": "Gruppenkanal zur Meldung der Cover-Position verwenden. Aktivieren für Abdeckungen, die auf ihren Einzelkanälen falsche Positionen melden.", 
+                    "virtual_remotes_enabled": "Legt die virtuellen Fernbedienungen der CCU (HM-RCV-50, HMW-RCV-50, HmIP-RCV-50) mit ihren Tasten und Ereignissen an. Wenn deaktiviert, entstehen sie nicht und vorhandene Geräte und Entitäten werden entfernt."
                 }, 
                 "description": "Erweiterte Einstellungen inkl. Callbacks, MQTT und Geräteoptionen konfigurieren", 
                 "title": "Erweiterte Einstellungen"

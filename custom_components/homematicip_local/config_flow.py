@@ -85,6 +85,7 @@ from .const import (
     CONF_ENABLE_SUB_DEVICES,
     CONF_ENABLE_SYSTEM_NOTIFICATIONS,
     CONF_ENABLE_SYSVAR_SCAN,
+    CONF_ENABLE_VIRTUAL_REMOTES,
     CONF_INSTANCE_NAME,
     CONF_INTERFACE,
     CONF_JSON_PORT,
@@ -114,6 +115,7 @@ from .const import (
     DEFAULT_ENABLE_MQTT,
     DEFAULT_ENABLE_SUB_DEVICES,
     DEFAULT_ENABLE_SYSTEM_NOTIFICATIONS,
+    DEFAULT_ENABLE_VIRTUAL_REMOTES,
     DEFAULT_LISTEN_ON_ALL_IP,
     DEFAULT_LOOM_ENABLE_SUB_DEVICES,
     DEFAULT_MQTT_PREFIX,
@@ -949,6 +951,12 @@ def get_advanced_schema(data: ConfigType, all_un_ignore_parameters: list[str]) -
                 ),
             ): BOOLEAN_SELECTOR,
             vol.Optional(
+                CONF_ENABLE_VIRTUAL_REMOTES,
+                default=data.get(CONF_ADVANCED_CONFIG, {}).get(
+                    CONF_ENABLE_VIRTUAL_REMOTES, DEFAULT_ENABLE_VIRTUAL_REMOTES
+                ),
+            ): BOOLEAN_SELECTOR,
+            vol.Optional(
                 CONF_OPTIONAL_SETTINGS,
                 default=data.get(CONF_ADVANCED_CONFIG, {}).get(CONF_OPTIONAL_SETTINGS, DEFAULT_OPTIONAL_SETTINGS),
             ): SelectSelector(
@@ -1040,6 +1048,12 @@ def get_advanced_settings_schema(data: ConfigType, all_un_ignore_parameters: lis
                 CONF_USE_GROUP_CHANNEL_FOR_COVER_STATE,
                 default=data.get(CONF_ADVANCED_CONFIG, {}).get(
                     CONF_USE_GROUP_CHANNEL_FOR_COVER_STATE, DEFAULT_USE_GROUP_CHANNEL_FOR_COVER_STATE
+                ),
+            ): BOOLEAN_SELECTOR,
+            vol.Optional(
+                CONF_ENABLE_VIRTUAL_REMOTES,
+                default=data.get(CONF_ADVANCED_CONFIG, {}).get(
+                    CONF_ENABLE_VIRTUAL_REMOTES, DEFAULT_ENABLE_VIRTUAL_REMOTES
                 ),
             ): BOOLEAN_SELECTOR,
             vol.Optional(
@@ -3433,6 +3447,9 @@ def _update_advanced_input(data: ConfigType, advanced_input: ConfigType) -> None
     data[CONF_ADVANCED_CONFIG][CONF_USE_GROUP_CHANNEL_FOR_COVER_STATE] = advanced_input[
         CONF_USE_GROUP_CHANNEL_FOR_COVER_STATE
     ]
+    data[CONF_ADVANCED_CONFIG][CONF_ENABLE_VIRTUAL_REMOTES] = advanced_input.get(
+        CONF_ENABLE_VIRTUAL_REMOTES, DEFAULT_ENABLE_VIRTUAL_REMOTES
+    )
     data[CONF_ADVANCED_CONFIG][CONF_OPTIONAL_SETTINGS] = advanced_input[CONF_OPTIONAL_SETTINGS]
     data[CONF_ADVANCED_CONFIG][CONF_COMMAND_RETRY_MAX_ATTEMPTS] = advanced_input.get(
         CONF_COMMAND_RETRY_MAX_ATTEMPTS, DEFAULT_COMMAND_RETRY_MAX_ATTEMPTS
@@ -3479,6 +3496,9 @@ def _update_advanced_settings_input(data: ConfigType, advanced_input: ConfigType
     data[CONF_ADVANCED_CONFIG][CONF_USE_GROUP_CHANNEL_FOR_COVER_STATE] = advanced_input[
         CONF_USE_GROUP_CHANNEL_FOR_COVER_STATE
     ]
+    data[CONF_ADVANCED_CONFIG][CONF_ENABLE_VIRTUAL_REMOTES] = advanced_input.get(
+        CONF_ENABLE_VIRTUAL_REMOTES, DEFAULT_ENABLE_VIRTUAL_REMOTES
+    )
     data[CONF_ADVANCED_CONFIG][CONF_OPTIONAL_SETTINGS] = advanced_input[CONF_OPTIONAL_SETTINGS]
     data[CONF_ADVANCED_CONFIG][CONF_COMMAND_RETRY_MAX_ATTEMPTS] = advanced_input.get(
         CONF_COMMAND_RETRY_MAX_ATTEMPTS, DEFAULT_COMMAND_RETRY_MAX_ATTEMPTS

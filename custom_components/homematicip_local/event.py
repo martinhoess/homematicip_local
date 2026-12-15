@@ -76,7 +76,7 @@ async def async_setup_entry(
             # failing the whole config entry.
             _LOGGER.debug("ASYNC_SETUP_ENTRY: Event groups unavailable for %s: %s", event_type, nie)
             continue
-        async_add_event(event_groups=event_groups)
+        async_add_event(event_groups=control_unit.filter_virtual_remotes(data_points=event_groups))
 
 
 class AioHomematicEvent(EventEntity):

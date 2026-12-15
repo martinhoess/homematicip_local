@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from aiohomematic.central.events import DataPointsCreatedEvent
+from aiohomematic.const import DataPointCategory
 from custom_components.homematicip_local.const import DOMAIN
+from custom_components.homematicip_local.control_unit import ControlUnit
 from custom_components.homematicip_local.support import get_device_identifier
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -310,3 +315,94 @@ async def test_virtual_remotes_link_to_the_central(factory_sub_devices: Factory)
         device = device_registry.async_get_device_by_identifier((DOMAIN, virtual_remote.identifier), entry_id)
         assert device is not None
         assert device.via_device_id == central_device.id
+
+
+@pytest.fixture
+async def factory_no_virtual_remotes(
+    hass: Any,
+    entry_data_v1: dict[str, Any],
+    session_player_from_full_session_homegear: Any,
+) -> Factory:
+    """Return a central factory whose config entry has the virtual remotes disabled."""
+    return Factory(
+        hass=hass,
+        mock_config_entry=_config_entry(entry_data_v1 | {"advanced_config": {"virtual_remotes_enabled": False}}),
+        player=session_player_from_full_session_homegear,
+    )
+
+
+def _virtual_remote_entities(hass: Any, entry_id: str) -> list[er.RegistryEntry]:
+    """Return the entity registry entries of the virtual remote in TEST_DEVICES."""
+    return [
+        entry
+        for entry in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+        if "vcu0000057" in entry.unique_id
+    ]
+
+
+@pytest.mark.asyncio
+async def test_virtual_remotes_create_entities_by_default(factory_sub_devices: Factory) -> None:
+    """Test that the virtual remote gets its buttons and events without the option set."""
+    hass, control = await factory_sub_devices.setup_environment(TEST_DEVICES)
+    platforms = {
+        entry.domain for entry in _virtual_remote_entities(hass, factory_sub_devices.mock_config_entry.entry_id)
+    }
+    assert {"button", "event"} <= platforms
+
+
+@pytest.mark.asyncio
+async def test_virtual_remotes_disabled(hass: Any, factory_no_virtual_remotes: Factory) -> None:
+    """Test that disabled virtual remotes get no entities and lose existing registry entries on start."""
+    mock_config_entry = factory_no_virtual_remotes.mock_config_entry
+    entry_id = mock_config_entry.entry_id
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+
+    # Entries left over from a setup with the option on, disabled ones included.
+    mock_config_entry.add_to_hass(hass)
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id, identifiers={(DOMAIN, "stale-rcv")}, model="HmIP-RCV-50"
+    )
+    stale_entity = entity_registry.async_get_or_create(
+        "button",
+        DOMAIN,
+        "stale_rcv_press_short",
+        config_entry=mock_config_entry,
+        device_id=stale_device.id,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+    # The entry is in hass already; setup_environment must not add it a second time.
+    with patch.object(MockConfigEntry, "add_to_hass"):
+        await factory_no_virtual_remotes.setup_environment(TEST_DEVICES)
+
+    assert device_registry.async_get(stale_device.id) is None
+    assert entity_registry.async_get(stale_entity.entity_id) is None
+    assert not _virtual_remote_entities(hass, entry_id)
+    assert not [d for d in dr.async_entries_for_config_entry(device_registry, entry_id) if d.model == "HM-RCV-50"]
+    # The other devices keep their entities.
+    assert any(
+        "vcu2128127" in entry.unique_id for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
+    )
+
+
+@pytest.mark.asyncio
+async def test_virtual_remotes_disabled_create_no_entities(factory_no_virtual_remotes: Factory) -> None:
+    """Test that the filter alone keeps the virtual remote out, on platform setup and on discovery."""
+    with patch.object(ControlUnit, "_async_remove_virtual_remotes_from_device_registry"):
+        hass, control = await factory_no_virtual_remotes.setup_environment(TEST_DEVICES)
+    entry_id = factory_no_virtual_remotes.mock_config_entry.entry_id
+    assert not _virtual_remote_entities(hass, entry_id)
+    assert any(
+        "vcu2128127" in entry.unique_id for entry in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+    )
+
+    # Discovery after the start goes through the dispatcher instead of the platform setup.
+    data_points = control.central.query_facade.get_data_points()
+    assert any(dp.device.model == "HM-RCV-50" for dp in data_points)
+    with patch("custom_components.homematicip_local.control_unit.async_dispatcher_send") as dispatcher_send:
+        await control._on_data_points_created(
+            DataPointsCreatedEvent(timestamp=datetime.now(), new_data_points={DataPointCategory.BUTTON: data_points})
+        )
+    sent = [dp for call in dispatcher_send.call_args_list for dp in call.args[2]]
+    assert sent
+    assert not [dp for dp in sent if dp.device.model == "HM-RCV-50"]

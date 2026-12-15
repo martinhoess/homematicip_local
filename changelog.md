@@ -1,3 +1,11 @@
+# Version 2.13.0.1 (fork martinhoess/homematicip_local)
+
+- **Virtual remotes can be switched off.** New option `virtual_remotes_enabled` in the advanced setup and
+  options step (default on, as before). When off, the virtual remotes of the CCU (HM-RCV-50, HMW-RCV-50, HmIP-RCV-50) get
+  no buttons and no event entities, and their devices are removed from the device registry on start, which
+  also removes their entity registry entries, disabled ones included. The option is read with a default, so
+  the config entry version stays at 18.
+
 # Version [2.13.0](https://github.com/SukramJ/homematicip_local/compare/2.12.3...2.13.0) (unreleased)
 
 ## What's Changed

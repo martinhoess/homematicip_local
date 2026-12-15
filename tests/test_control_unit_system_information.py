@@ -46,6 +46,7 @@ def _make_control_unit(*, backend: str) -> tuple[ControlUnit, EventBus, MagicMoc
     control_unit._entry_id = _ENTRY_ID
     control_unit._central = central
     control_unit._enable_mqtt = False
+    control_unit._enable_virtual_remotes = True
     control_unit._mqtt_consumer = None
     control_unit._orphan_cleanup_unsub = None
     control_unit._subscription_group = bus.create_subscription_group(name="homematicip_local")
