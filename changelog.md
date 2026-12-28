@@ -1,6 +1,8 @@
 # Version 2.14.0.1 (fork martinhoess/homematicip_local)
 
-- Merge upstream 2.14.0. The option `virtual_remotes_enabled` stays the only difference.
+- Merge upstream 2.14.0
+- Take upstream's fix from 2.14.1b1 for the blocking call warning at startup (`diagnosis_catalog.json`, #1493)
+- Fix: virtual remotes that are switched off no longer raise a "new device" repair issue when the CCU announces them again
 
 # Version [2.14.0](https://github.com/SukramJ/homematicip_local/compare/2.13.0...2.14.0) (unreleased)
 

@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from aiohomematic.central.events import DataPointsCreatedEvent
+from aiohomematic.central.events import DataPointsCreatedEvent, DeviceLifecycleEvent, DeviceLifecycleEventType
 from aiohomematic.const import DataPointCategory
 from custom_components.homematicip_local.const import DOMAIN
 from custom_components.homematicip_local.control_unit import ControlUnit
 from custom_components.homematicip_local.support import get_device_identifier
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 
 from tests import const
 from tests.helper import Factory
@@ -406,3 +406,21 @@ async def test_virtual_remotes_disabled_create_no_entities(factory_no_virtual_re
     sent = [dp for call in dispatcher_send.call_args_list for dp in call.args[2]]
     assert sent
     assert not [dp for dp in sent if dp.device.model == "HM-RCV-50"]
+
+
+async def test_virtual_remotes_disabled_raise_no_repair_issue(factory_no_virtual_remotes: Factory) -> None:
+    """Test that a disabled virtual remote the CCU announces again is confirmed, unlike an unknown device."""
+    hass, control = await factory_no_virtual_remotes.setup_environment(TEST_DEVICES)
+    control._auto_confirm_until = None
+    with patch.object(control.central.device_coordinator, "add_new_devices_manually", AsyncMock()) as add_devices:
+        await control._on_device_lifecycle(
+            DeviceLifecycleEvent(
+                timestamp=datetime.now(),
+                event_type=DeviceLifecycleEventType.DELAYED,
+                device_addresses=("BidCoS-RF", "NEW0000001"),
+                interface_id="ccu-BidCos-RF",
+            )
+        )
+    add_devices.assert_awaited_once_with(interface_id="ccu-BidCos-RF", address_names={"BidCoS-RF": ""})
+    delayed = [issue_id for _, issue_id in ir.async_get(hass).issues if issue_id.startswith("devices_delayed|")]
+    assert delayed == ["devices_delayed|ccu-BidCos-RF|NEW0000001"]

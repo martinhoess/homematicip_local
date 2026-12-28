@@ -6,9 +6,11 @@ Zielzustand: Branch `mh` enthält den Upstream-Tag `2.14.0` als Merge plus die F
 Abweichung im Code: `git diff 2.14.0 mh`). Neue Upstream-Tags kommen per `git merge <tag>` dazu, nur stabile. `main` bleibt unangetastet.
 Gepushte Commits werden nicht mehr gefaltet.
 
-Einzige Abweichung: Option `virtual_remotes_enabled` (Erweitert, Vorgabe an). Aus heißt: keine Buttons und
+Zusätzlich übernommen: Upstream-Commit `20f5337` (Diagnose-Katalog außerhalb des Event-Loops), entfällt mit dem Merge von 2.14.1.
+
+Einzige eigene Abweichung: Option `virtual_remotes_enabled` (Erweitert, Vorgabe an). Aus heißt: keine Buttons und
 Event-Entitäten der virtuellen Fernbedienungen (HM-RCV-50, HMW-RCV-50, HmIP-RCV-50), ihre Geräte samt Einträgen werden beim
-Start aus der Registry gelöscht. Der Schlüssel wird mit Vorgabe gelesen, die Eintragsversion bleibt 18, damit
+Start aus der Registry gelöscht, und meldet die CCU sie neu, entsteht keine Reparaturmeldung. Der Schlüssel wird mit Vorgabe gelesen, die Eintragsversion bleibt 18, damit
 der Weg zurück auf Upstream offen bleibt.
 
 ## Test
@@ -27,9 +29,10 @@ Prüflauf (`-n 2` ist Pflicht: `addopts` setzt `-n auto`, das startet je Host-Ke
 .venv/bin/python -m pytest -q -p no:cacheprovider -n 2 --ignore=tests/e2e --ignore=tests/e2e_browser
 ```
 
-Erwartet: alle grün (Stand 28.12.: 1512 passed). Die Fork-Tests stehen in `tests/test_device_registry.py` (`-k virtual`, 4 Tests). Gegenprobe
+Erwartet: alle grün (Stand 28.12.: 1514 passed). Die Fork-Tests stehen in `tests/test_device_registry.py` (`-k virtual`, 5 Tests). Gegenprobe
 am 28.12.: ohne Filter in `filter_virtual_remotes`, ohne den Filter-Aufruf in `event.py` und ohne das Entfernen
-in `start_central` wird je ein Test rot.
+in `start_central` wird je ein Test rot, ebenso ohne die Adressprüfung
+im Zweig `DELAYED` von `_on_device_lifecycle`.
 
 Wird ein neuer Upstream-Test rot mit `no attribute '_enable_virtual_remotes'`, baut er `ControlUnit` per `object.__new__` von Hand:
 dort `control_unit._enable_virtual_remotes = True` ergänzen. Nach einem Merge das venv aus `requirements_test.txt` neu bauen, die Pins wandern mit.

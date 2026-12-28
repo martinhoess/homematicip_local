@@ -10,6 +10,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Final, Self, TypedDict, TypeVar, cast
 
+from openccu_data.diagnosis_catalog import DiagnosisCatalog, diagnosis_catalog
 from slugify import slugify
 
 from aiohomematic import __version__ as AIOHM_VERSION
@@ -39,6 +40,7 @@ from aiohomematic.const import (
     IDENTIFIER_SEPARATOR,
     IP_ANY_V4,
     PORT_ANY,
+    VIRTUAL_REMOTE_ADDRESSES,
     VIRTUAL_REMOTE_MODELS,
     CentralState,
     ClientState,
@@ -428,7 +430,7 @@ class BaseControlUnit:
 class ControlUnit(BaseControlUnit):
     """Unit to control a central unit."""
 
-    def __init__(self, *, control_config: ControlConfig, central: CentralUnit) -> None:
+    def __init__(self, *, control_config: ControlConfig, central: CentralUnit, catalog: DiagnosisCatalog) -> None:
         """Init the control unit."""
         super().__init__(control_config=control_config, central=central)
         self._mqtt_consumer: MQTTConsumer | None = None
@@ -441,7 +443,16 @@ class ControlUnit(BaseControlUnit):
             hass=self._hass,
             entry_id=self._entry_id,
             notifications_enabled=self._enable_system_notifications,
+            catalog=catalog,
         )
+
+    @classmethod
+    async def async_create(cls, *, control_config: ControlConfig) -> Self:
+        """Create a new control unit instance asynchronously."""
+        # Reads a file; loaded before the central, so a failure leaves none behind.
+        catalog = await control_config.hass.async_add_executor_job(diagnosis_catalog)
+        central = await control_config.create_central()
+        return cls(control_config=control_config, central=central, catalog=catalog)
 
     def ensure_central_device_exists(self) -> str:
         """
@@ -1302,7 +1313,10 @@ class ControlUnit(BaseControlUnit):
             for address in event.device_addresses:
                 # Device identifier format is: {address}@{interface_id}
                 expected_identifier = f"{address}@{interface_id}"
-                if device_registry.async_get_device_by_identifier((DOMAIN, expected_identifier), self._entry_id):
+                if device_registry.async_get_device_by_identifier((DOMAIN, expected_identifier), self._entry_id) or (
+                    # Disabled virtual remotes are known, but deliberately absent from the registry.
+                    not self._enable_virtual_remotes and address in VIRTUAL_REMOTE_ADDRESSES
+                ):
                     existing_addresses.append(address)
                 else:
                     new_addresses.append(address)
