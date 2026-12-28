@@ -28,11 +28,12 @@ from custom_components.homematicip_local.const import (
     CONF_LOOM_BOX_USERNAME,
     CONF_LOOM_TOKEN,
     CONF_TLS,
+    CONF_VERIFY_TLS,
 )
 from custom_components.homematicip_local.control_unit import (
     BaseControlUnit,
     ControlConfig,
-    is_loom_box_gate_error,
+    is_loom_credential_refused,
     loom_box_kwargs,
 )
 from homeassistant.const import CONF_HOST
@@ -121,33 +122,104 @@ class TestControlConfigLoomBox:
         assert kwargs["host"] == "box.local"
 
 
+class TestLoomSessionVerifiesAsTheEntrySays:
+    """The session handed to the loom client follows the entry's certificate check."""
+
+    @pytest.mark.parametrize("verify_tls", [True, False])
+    async def test_create_central_takes_the_session_matching_verify_tls(
+        self, hass: HomeAssistant, verify_tls: bool
+    ) -> None:
+        loom_central_config = MagicMock()
+        loom_central_config.return_value.create_central = AsyncMock(return_value=MagicMock())
+        session = MagicMock()
+        with (
+            patch(f"{_CU}._import_loom_central_config", return_value=loom_central_config),
+            patch(f"{_CU}.aiohttp_client.async_get_clientsession", return_value=session) as get_session,
+        ):
+            data = _loom_data(**_BOX_DATA, **{CONF_VERIFY_TLS: verify_tls})
+            await ControlConfig(hass=hass, entry_id="entry", data=data).create_central()
+        get_session.assert_called_once_with(hass, verify_ssl=verify_tls)
+        kwargs = loom_central_config.call_args.kwargs
+        assert kwargs["client_session"] is session
+        assert kwargs["verify_tls"] is verify_tls
+
+
 class TestBoxGateError:
     """Which loom-client errors send the entry through reauthentication."""
 
     def test_box_gate_refusals_are_gate_errors(self) -> None:
         from openccu_loom_client import LoomBoxGateError, LoomBoxTokenError
 
-        assert is_loom_box_gate_error(LoomBoxTokenError("revoked"))
-        assert is_loom_box_gate_error(LoomBoxGateError("no scope"))
+        assert is_loom_credential_refused(LoomBoxTokenError("revoked"))
+        assert is_loom_credential_refused(LoomBoxGateError("no scope"))
+
+    def test_daemon_refusals_are_refusals(self) -> None:
+        from openccu_loom_client import LoomAuthError, LoomForbiddenError
+
+        assert is_loom_credential_refused(LoomAuthError(status=401, method="GET", url="x"))
+        assert is_loom_credential_refused(LoomForbiddenError(status=403, method="GET", url="x"))
 
     def test_other_loom_errors_are_not(self) -> None:
-        from openccu_loom_client import LoomAuthError, LoomTransportError
+        from openccu_loom_client import LoomIncompatibleVersionError, LoomTransportError
 
-        assert not is_loom_box_gate_error(LoomTransportError("unreachable"))
-        assert not is_loom_box_gate_error(LoomAuthError(status=401, method="GET", url="x"))
+        assert not is_loom_credential_refused(LoomTransportError("unreachable"))
+        assert not is_loom_credential_refused(LoomIncompatibleVersionError("api"))
 
-    async def test_start_central_turns_a_gate_refusal_into_auth_failure(self) -> None:
-        """The caller, not only the helper: a refused box token must reach setup as AuthFailure."""
-        from openccu_loom_client import LoomBoxTokenError, LoomTransportError
 
-        unit = SimpleNamespace(
-            _instance_name="box-loom", _central=SimpleNamespace(start=AsyncMock(side_effect=LoomBoxTokenError("401")))
+class TestStartCentralLoomFailures:
+    """What a failed start of a loom central hands to setup.
+
+    The compat central stops itself and re-raises when ``start()`` fails, so a
+    failure swallowed here leaves the entry loaded with a stopped central: no
+    devices, no retry, no reauthentication.
+    """
+
+    @staticmethod
+    def _unit(error: BaseException) -> SimpleNamespace:
+        return SimpleNamespace(
+            _instance_name="box-loom",
+            _config=SimpleNamespace(backend=BACKEND_LOOM),
+            _central=SimpleNamespace(start=AsyncMock(side_effect=error)),
         )
+
+    async def test_other_start_failure_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A start failure that is no refused credential, transport error or version mismatch is logged, not raised."""
+        from aiohomematic.exceptions import NoConnectionException
+
+        with caplog.at_level(logging.WARNING, logger=_CU):
+            await BaseControlUnit.start_central(self._unit(NoConnectionException("ccu down")))  # type: ignore[arg-type]
+        assert any(r.getMessage().startswith("START_CENTRAL: Failed") for r in caplog.records)
+
+    @pytest.mark.parametrize(
+        "error_factory",
+        [
+            pytest.param(lambda m: m.LoomBoxTokenError("401"), id="box-token-refused"),
+            pytest.param(lambda m: m.LoomBoxGateError("no scope"), id="box-gate"),
+            pytest.param(lambda m: m.LoomAuthError(status=401, method="GET", url="x"), id="daemon-401"),
+            pytest.param(lambda m: m.LoomForbiddenError(status=403, method="GET", url="x"), id="daemon-403"),
+        ],
+    )
+    async def test_refused_credential_becomes_auth_failure(self, error_factory: Any) -> None:
+        """Only another token helps, which is what reauthentication asks for."""
+        import openccu_loom_client
+
         with pytest.raises(AuthFailure):
-            await BaseControlUnit.start_central(unit)  # type: ignore[arg-type]
-        # Any other start failure keeps its old treatment: logged, not raised.
-        unit._central.start = AsyncMock(side_effect=LoomTransportError("unreachable"))
-        await BaseControlUnit.start_central(unit)  # type: ignore[arg-type]
+            await BaseControlUnit.start_central(self._unit(error_factory(openccu_loom_client)))  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "error_factory",
+        [
+            pytest.param(lambda m: m.LoomTransportError("unreachable"), id="daemon-unreachable"),
+            pytest.param(lambda m: m.LoomIncompatibleVersionError("api 99"), id="incompatible-version"),
+        ],
+    )
+    async def test_transport_failure_reaches_setup(self, error_factory: Any) -> None:
+        """Setup maps these itself: unreachable retries, incompatible stops with an error."""
+        import openccu_loom_client
+
+        error = error_factory(openccu_loom_client)
+        with pytest.raises(type(error)):
+            await BaseControlUnit.start_central(self._unit(error))  # type: ignore[arg-type]
 
 
 class TestStartCentralVersionLog:

@@ -31,7 +31,7 @@ from aiohomematic.support import find_free_port
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PORT, EVENT_HOMEASSISTANT_STOP, __version__ as HA_VERSION_STR
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_registry import async_migrate_entries
 from homeassistant.util.hass_dict import HassKey
@@ -166,6 +166,35 @@ def _loom_incompatible_version_error() -> type[Exception]:
     return cast("type[Exception]", LoomIncompatibleVersionError)
 
 
+def _loom_transport_error() -> type[Exception]:
+    """
+    Return the loom client's transport error, or an unraisable stand-in.
+
+    Imported lazily and degraded like `_loom_incompatible_version_error`; the
+    incompatible-version error subclasses it, so its handler comes first.
+    """
+    try:
+        from openccu_loom_client import LoomTransportError  # noqa: PLC0415
+    except ImportError:
+        return _NeverRaised
+    return cast("type[Exception]", LoomTransportError)
+
+
+async def _async_undo_forwarded_setup(
+    *, hass: HomeAssistant, entry: HomematicConfigEntry, control: ControlUnit
+) -> None:
+    """
+    Unload the forwarded platforms and stop the central of a setup that fails after forwarding.
+
+    Home Assistant leaves forwarded platforms in place when `async_setup_entry`
+    raises and refuses to set them up again on the next attempt ("has already
+    been setup"), so the reload after reauthentication or the retry would load
+    an entry without entities.
+    """
+    await hass.config_entries.async_unload_platforms(entry, HMIP_LOCAL_PLATFORMS)
+    await control.stop_central()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: HomematicConfigEntry) -> bool:
     """Set up Homematic(IP) Local for OpenCCU from a config entry."""
     # The openccu-loom backend talks to the daemon via openccu-loom-client
@@ -231,9 +260,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomematicConfigEntry) ->
         await _async_migrate_aiohomematic_hub_unique_ids(hass, entry)
     # Both backends inherited CUxD keys without the central-id slot; scope them
     # once. Runs after the scheme migrations above so it sees final-shape keys.
-    await _async_migrate_cuxd_unique_ids(
-        hass, entry, namespace="loom_" if is_loom_backend else "", central_id=central_id
-    )
+    cuxd_namespace = "loom_" if is_loom_backend else ""
+    _async_repair_cuxd_event_group_unique_ids(hass, entry, namespace=cuxd_namespace)
+    await _async_migrate_cuxd_unique_ids(hass, entry, namespace=cuxd_namespace, central_id=central_id)
     # Device registry entries keyed on a backend's own interface id move onto
     # the backend-neutral one. Runs before the platforms are forwarded, so no
     # freshly keyed device exists yet and the rename is plain.
@@ -273,6 +302,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomematicConfigEntry) ->
     try:
         await control.start_central()
     except AuthFailure as err:
+        await _async_undo_forwarded_setup(hass=hass, entry=entry, control=control)
         _LOGGER.warning(
             "Authentication failed for %s. Triggering reauthentication flow",
             entry.data.get(CONF_INSTANCE_NAME),
@@ -285,14 +315,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomematicConfigEntry) ->
         # ConfigEntryError stops the retry loop and tells the user, where
         # ConfigEntryNotReady would retry forever behind a spinner.
         #
-        # Must be caught after AuthFailure and before any handler for the
+        # Must be caught after AuthFailure and before the handler for the
         # general loom transport error, which it subclasses.
+        await _async_undo_forwarded_setup(hass=hass, entry=entry, control=control)
         _LOGGER.error(
             "The openccu-loom daemon for %s is not compatible with this integration: %s",
             entry.data.get(CONF_INSTANCE_NAME),
             err,
         )
         raise ConfigEntryError(str(err)) from err
+    except _loom_transport_error() as err:
+        # The daemon did not answer (not running yet, network down). Transient:
+        # Home Assistant retries the setup with backoff.
+        await _async_undo_forwarded_setup(hass=hass, entry=entry, control=control)
+        raise ConfigEntryNotReady(f"openccu-loom daemon not reachable: {err}") from err
     if not is_loom_backend:
         await _async_reanchor_hub_unique_ids_on_serial_change(hass, entry, control)
     await async_setup_services(hass)
@@ -355,9 +391,37 @@ async def async_remove_entry(hass: HomeAssistant, entry: HomematicConfigEntry) -
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, entry: HomematicConfigEntry, device_entry: dr.DeviceEntry
+    hass: HomeAssistant, entry: HomematicConfigEntry, device_entry: dr.DeviceEntry | dr.ChildDeviceEntry
 ) -> bool:
-    """Remove a config entry from a device."""
+    """
+    Remove a config entry from a device.
+
+    A sub device (a channel group or the schedule) is a grouping in Home
+    Assistant only; the backend has nothing to delete for it. Home Assistant
+    hands the hook the child entry itself and removes just that child when the
+    hook returns True, so the device and its other sub devices stay. Calling
+    delete_device for it removed the whole Homematic device with all its
+    entities, and on the openccu-loom backend unpaired it from the CCU.
+    """
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        _LOGGER.debug("Removing sub device %s from Home Assistant only", device_entry.id)
+        return True
+
+    # A legacy sub device not yet converted to a child is a main entry whose
+    # identifier ends in -<group_no> or -schedule. Treat it the same way; when
+    # the identifier cannot be split unambiguously, refuse rather than risk
+    # deleting (or unpairing) the whole device.
+    match _sub_device_suffix(identifiers=device_entry.identifiers):
+        case None:
+            _LOGGER.warning(
+                "Device %s not removed: its identifier does not say whether it is a sub device", device_entry.id
+            )
+            return False
+        case "":
+            pass
+        case _:
+            _LOGGER.debug("Removing legacy sub device %s from Home Assistant only", device_entry.id)
+            return True
 
     if (device_address := get_device_address_from_identifiers(identifiers=device_entry.identifiers)) is None:
         return False
@@ -389,6 +453,23 @@ async def async_remove_config_entry_device(
 async def update_listener(hass: HomeAssistant, entry: HomematicConfigEntry) -> None:
     """Handle options update."""
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+def _sub_device_suffix(*, identifiers: set[tuple[str, str]]) -> str | None:
+    """
+    Return the sub-device suffix of a device's own identifier.
+
+    ``""`` for a device itself or one without an identifier of this
+    integration, ``-<group_no>`` or ``-schedule`` for a sub device, ``None``
+    when the identifier cannot be split unambiguously (see
+    ``_split_device_identifier``).
+    """
+    for domain, identifier in identifiers:
+        if domain == DOMAIN and IDENTIFIER_SEPARATOR in identifier:
+            if (parts := _split_device_identifier(identifier)) is None:
+                return None
+            return parts[2]
+    return ""
 
 
 def _split_device_identifier(identifier: str) -> tuple[str, str, str] | None:
@@ -720,6 +801,75 @@ def _loom_migrated_unique_id(unique_id: str, *, entry_suffix: str, serial_suffix
 # key regardless of what prefix precedes it (``calculated_``,
 # ``week_profile_``, ``schedule_channel_switch_``).
 _CUXD_KEY = re.compile(r"(?:^|_)cux\d{7}(?:_|$)")
+# A CUxD event group with a central-id slot in front of the whole key. No backend
+# declares this shape; the scoping pass below produced it up to 2.14.0b9 (#1480).
+_CUXD_MISPLACED_EVENT_GROUP_KEY = re.compile(rf"^.+?_({_EVENT_GROUP_PREFIX}[a-z_]+_cux\d{{7}}(?:_\d+)?)$")
+
+
+def _cuxd_event_group_repaired_unique_id(unique_id: str, *, namespace: str) -> str | None:
+    """Drop a misplaced central-id slot from a CUxD event-group key, or ``None`` if there is none.
+
+    The slot is dropped whatever its value, so a key written under an earlier
+    CCU serial is repaired as well. ``namespace`` is that of
+    :func:`_cuxd_scoped_unique_id`.
+    """
+    prefix = f"{DOMAIN}_{namespace}"
+    if not unique_id.startswith(prefix):
+        return None
+    key = unique_id[len(prefix) :]
+    if not namespace and key.startswith("loom_"):
+        # A loom key on the direct-CCU path is not ours to touch here.
+        return None
+    if (match := _CUXD_MISPLACED_EVENT_GROUP_KEY.match(key)) is None:
+        return None
+    return f"{prefix}{match.group(1)}"
+
+
+@callback
+def _async_repair_cuxd_event_group_unique_ids(
+    hass: HomeAssistant, entry: HomematicConfigEntry, *, namespace: str
+) -> None:
+    """Move CUxD event entities back onto the key their backend declares.
+
+    Up to 2.14.0b9 the scoping pass put the central id in front of these keys,
+    so the platform created a new entity beside the re-keyed one (#1480). Where
+    several entries claim the same key, the oldest enabled one survives: the
+    others were created beside it. It is the original unless the orphan sweep,
+    which runs on the direct-CCU backend only, has already removed that one.
+    """
+    entity_registry = er.async_get(hass)
+    misplaced: dict[str, list[er.RegistryEntry]] = {}
+    for entity_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if (
+            entity_entry.domain == "event"
+            and (unique_id := _cuxd_event_group_repaired_unique_id(entity_entry.unique_id, namespace=namespace))
+            is not None
+        ):
+            misplaced.setdefault(unique_id, []).append(entity_entry)
+
+    for unique_id, claimants in misplaced.items():
+        if (current_id := entity_registry.async_get_entity_id("event", DOMAIN, unique_id)) is not None and (
+            current := entity_registry.async_get(current_id)
+        ) is not None:
+            if current.config_entry_id != entry.entry_id:
+                # A second CCU with the same CUxD address owns the key; its entity is not ours to remove.
+                _LOGGER.warning(
+                    "Skipping CUxD event group repair, %s of another config entry holds %s", current_id, unique_id
+                )
+                continue
+            claimants.append(current)
+        survivor, *duplicates = sorted(claimants, key=lambda claimant: (claimant.disabled, claimant.created_at))
+        for duplicate in duplicates:
+            _LOGGER.warning(
+                "Removing duplicate %s so %s can reclaim its unique_id %s",
+                duplicate.entity_id,
+                survivor.entity_id,
+                unique_id,
+            )
+            entity_registry.async_remove(duplicate.entity_id)
+        if survivor.unique_id != unique_id:
+            _LOGGER.info("Repairing CUxD event group unique_id: %s -> %s", survivor.unique_id, unique_id)
+            entity_registry.async_update_entity(survivor.entity_id, new_unique_id=unique_id)
 
 
 def _cuxd_scoped_unique_id(unique_id: str, *, namespace: str, central_id: str) -> str | None:
@@ -736,6 +886,9 @@ def _cuxd_scoped_unique_id(unique_id: str, *, namespace: str, central_id: str) -
     (``loom_<serial>_cux…``) while aiohomematic carries the central id at the
     front (``<central>_cux…``).
 
+    Event groups are left alone: their key ends in the channel unique_id, which
+    both backends keep bare for a CUxD address.
+
     Idempotent: a key already carrying the slot is left alone, so this is safe
     on every setup rather than only the first after the upgrade.
     """
@@ -750,7 +903,7 @@ def _cuxd_scoped_unique_id(unique_id: str, *, namespace: str, central_id: str) -
     elif key.startswith("loom_"):
         # A loom key on the direct-CCU path is not ours to touch here.
         return None
-    if not _CUXD_KEY.search(key):
+    if key.startswith(_EVENT_GROUP_PREFIX) or not _CUXD_KEY.search(key):
         return None
     if key.startswith(f"{central_id}_"):  # already scoped
         return None
@@ -765,9 +918,10 @@ async def _async_migrate_cuxd_unique_ids(
     Runs on both backends, because both inherited the unscoped key: the daemon
     always scoped CUxD, but the openccu-loom client rebuilds the keys the
     daemon does not stamp — custom data points, week profiles, the combined
-    duration number, the device-update entity, event groups — through
-    aiohomematic, and aiohomematic did not scope them until 2026.8.7. On the
-    direct-CCU backend every CUxD entity is affected.
+    duration number, the device-update entity — through aiohomematic, and
+    aiohomematic did not scope them until 2026.8.7. On the direct-CCU backend
+    every CUxD entity is affected except the event groups, whose key carries no
+    central-id slot on either backend.
 
     Without this the entities orphan: they keep their history, area and
     customisations in the registry while the platform spawns freshly keyed

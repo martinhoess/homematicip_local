@@ -147,6 +147,7 @@ class TestCentralStateSignalWiring:
         control_unit._enable_mqtt = False
         control_unit._enable_virtual_remotes = True
         control_unit._orphan_cleanup_unsub = None
+        control_unit._diagnosis_repairs = MagicMock()
         control_unit._async_signal_central_state_changed = Mock()
 
         with (

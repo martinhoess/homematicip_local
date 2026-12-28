@@ -11,10 +11,10 @@
   "issue_tracker": "https://github.com/sukramj/homematicip_local/issues",
   "loggers": ["aiohomematic", "aiohomematic_config", "openccu_loom_client"],
   "requirements": [
-    "openccu-data==2026.9.1",
-    "openccu-loom-client==2026.11.15",
-    "aiohomematic-config==2026.11.1",
-    "aiohomematic==2026.11.11"
+    "openccu-data==2026.12.8",
+    "openccu-loom-client==2026.12.13",
+    "aiohomematic-config==2026.12.0",
+    "aiohomematic==2026.12.12"
   ],
   "ssdp": [
     {
@@ -22,6 +22,6 @@
       "manufacturerURL": "https://openccu.de"
     }
   ],
-  "version": "2.13.0.1",
+  "version": "2.14.0.1",
   "zeroconf": ["_openccu-loom._tcp.local."]
 }

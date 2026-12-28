@@ -1,3 +1,251 @@
+# Version 2.14.0.1 (fork martinhoess/homematicip_local)
+
+- Merge upstream 2.14.0. The option `virtual_remotes_enabled` stays the only difference.
+
+# Version [2.14.0](https://github.com/SukramJ/homematicip_local/compare/2.13.0...2.14.0) (unreleased)
+
+## What's Changed
+
+### Introducing openccu-loom (Beta)
+
+**[openccu-loom](https://sukramj.dev/openccu-loom/) is a local service that takes over the connection to your CCU** and
+passes your devices on to Home Assistant. This integration can use it instead of the direct CCU connection. What you gain:
+
+- **CUxD values arrive immediately**, through the daemon's own callback: no polling, no MQTT broker, no CCU-Jack
+- **No callback port in Home Assistant**, which helps with Docker and separated networks
+- **Home Assistant restarts no longer touch the CCU connection**
+- **OpenCCU Lite** is supported, only through this backend
+- **A local alarm system** that appears as alarm control panels in Home Assistant
+- **More than Home Assistant:** a web interface, several CCUs in one daemon, and optionally MQTT, InfluxDB and Matter (alpha)
+
+We recommend installing openccu-loom as an add-on directly on the CCU (64-bit OpenCCU or OpenCCU Lite), even though
+there is a Home Assistant app as well.
+
+An existing entry switches in place and keeps its devices, entities and history; switching back works too. The direct CCU
+connection stays, and remains the recommended setup for CCU2/3, OpenCCU and Debmatic.
+
+openccu-loom has been running in production at the developer's home for months, but it is still Beta: **please try it on a
+test system first. Feedback is very welcome** in [Discussion #1488](https://github.com/SukramJ/homematicip_local/discussions/1488)
+([Deutsch: #1489](https://github.com/SukramJ/homematicip_local/discussions/1489)).
+
+**➡ [Advantages, who it is for, and how to start](https://sukramj.dev/homematicip_local/loom_introduction/)**
+([Deutsch](https://sukramj.dev/homematicip_local/de/loom_introduction/))
+
+### Experimental
+
+> **Experimental, opt-in: system variable values arrive when they change** instead of every 30 seconds. It needs
+> OpenCCU 3.89.16.20261223 or newer. How to enable it and where to give feedback:
+> [Discussion #1431](https://github.com/SukramJ/homematicip_local/discussions/1431).
+
+### Integration
+
+- **Repairs from the daemon's diagnoses on the openccu-loom backend**
+  ([#1462](https://github.com/SukramJ/homematicip_local/issues/1462), openccu-loom ADR 0098). The integration showed
+  no CCU-health Repairs on this backend, because those come from the direct-CCU backend's system status. Every
+  diagnosis the daemon has open for the entry's central now appears as one Repairs issue: a CCU that is still
+  starting, a CCU that cannot be reached, a callback that does not arrive, a rejected login and more. The issue
+  says what was found and what to check, in English or German, and it disappears when the daemon closes the
+  diagnosis. A rejected login also starts reauthentication. The texts come from the openccu-data catalogue
+  (`script/generate_diagnosis_strings.py`, checked in CI). The setting "Enable system notifications" applies to
+  these issues as well. The direct-CCU backend keeps its Repairs unchanged. The diagnostics download lists the open
+  diagnoses and, on openccu-loom, the public variant of the report each one names (at most five; every identifier
+  replaced, so the file can go into a public issue)
+- **"Last seen" per device on the openccu-loom backend**
+  ([#1454](https://github.com/SukramJ/homematicip_local/issues/1454)). Each device gets a diagnostic timestamp sensor,
+  disabled by default, that shows when the daemon last heard from the device — any report, changed or not. The daemon
+  keeps the time, so it survives a daemon and a Home Assistant restart. Its name is the daemon's label
+- **Fix: CUxD event entities keep their entity ID across restarts**
+  ([#1480](https://github.com/SukramJ/homematicip_local/issues/1480)). The event entities of CUxD remotes were
+  created anew after a start, so the entity ID alternated between, for example, `event.remote_ch1` and
+  `event.remote_ch1_2`, and the name, area and other customisations were lost; on the openccu-loom backend a dead
+  entity stayed beside the new one. The next start repairs this. Where a channel has several entities, the oldest
+  enabled one is kept and the others are removed, so check automations that use an entity ID ending in `_2`. If the
+  only entity left ends in `_2`, it keeps that ID and can be renamed in Home Assistant
+- **Fix: the "Reactivate device full" and "by model" blueprints handle several devices at once**
+  ([Discussion #1482](https://github.com/SukramJ/homematicip_local/discussions/1482)). When a second device became
+  unavailable during the delay, the first one was not reactivated. Re-import the blueprint to get the fix
+- **Fix: an ignored openccu-loom discovery stays ignored.** A daemon card the user had ignored was offered again on
+  the next mDNS announcement
+- **Fix: an already configured CCU no longer reappears under Discovered** when its serial is shorter than ten
+  characters. The serial read from the SSDP announcement kept a leading space, so it did not
+  match the configured entry
+- **Fix: deleting a sub device in Home Assistant removes only that sub device.** Deleting a channel group or schedule
+  sub device deleted the whole Homematic device with all its entities; on the openccu-loom backend with an admin token
+  it also unpaired the device from the CCU. The sub device is created again on the next reload. A sub device whose
+  identifier cannot be read unambiguously is not deleted
+- **Fix: the `firmware_update_state` attribute of a firmware update entity shows the current state.** It kept the
+  state from when the entity was created, for example `READY_FOR_UPDATE` after the update was installed
+  ([#1443](https://github.com/SukramJ/homematicip_local/issues/1443)).
+- **Fix: openccu-loom setup offers the manual form when the search finds a single daemon**, so a second daemon and a
+  self-signed certificate can be set up there too. The **Manual entry** option is translated.
+- **Fix: openccu-loom connection changes are checked against the daemon.** Reauthentication with a pasted token,
+  reconfiguration and the connection options stored any token and any host as a success: the check never contacted
+  the daemon. They now ask the daemon first and show a rejected token, an unreachable daemon or an incompatible
+  daemon on the form, as the setup does.
+- **Fix: setting up openccu-loom with certificate verification off reaches a self-signed system.** The list of CCUs
+  the setup reads from the daemon or the openccu-lite box ignored the setting and always verified the certificate.
+- **Fix: an openccu-loom entry that cannot start says so.** A rejected token, a daemon that was not reachable at
+  start-up, or a daemon this version cannot work with used to leave the entry loaded with no devices and only a
+  warning in the log. Now a rejected token (401/403) opens reauthentication, an unreachable daemon is retried by Home
+  Assistant until it answers, and an incompatible daemon shows the entry as failed with the reason.
+- **Fix: entities return after reauthentication or a retry.** When setup failed after the platforms had been loaded,
+  Home Assistant kept them and refused to load them again, so the next successful setup brought no entities until a
+  second reload. A failed start now unloads them first. Applies to both backends.
+- **Moving to new hardware keeps the entry.** Reconfiguring a CCU entry onto a system with another serial (for
+  example new hardware with a restored backup) now asks whether to move the entry there. Confirmed, the entry keeps
+  its devices, entities, history, areas and automations; system variables, programs, CUxD and the other hub entities
+  are re-keyed onto the new serial. A serial another entry already uses is refused. On the openccu-loom backend a
+  central that moved keeps the serial it started with as key anchor (openccu-loom 0.112.0 or later): setting it up
+  finds the entry of that serial and switches it in place instead of creating a second one, and discovery recognises
+  an entry by the anchor too (#1427).
+- **Fix: CUxD entities survive a change of the CCU serial.** When the serial changed (a replaced radio module, a
+  move to new hardware), the CUxD entities kept the old serial in their keys and were created a second time. They
+  now move with the other hub entities.
+- **The openccu-loom backend can be chosen without discovery.** Every new setup starts with the choice between the
+  direct CCU and openccu-loom, so a daemon Home Assistant cannot discover over mDNS (Home Assistant in a Docker
+  bridge network) can be set up through the manual form (#1425).
+- **openccu-loom connections prefer HTTPS.** For a discovered daemon and for an openccu-lite box's web server the
+  setup now tries HTTPS first and uses plain HTTP only when HTTPS does not answer; a daemon that announces TLS, or
+  a setup with TLS switched on, is never tried in plain. Before, a box discovered with `tls=0` was set up over
+  HTTP although it served HTTPS. A certificate the check rejects counts as no HTTPS answer (#1426).
+- **Fix: an openccu-loom entry with certificate verification off reaches a self-signed system.** With TLS on and
+  verification off, the setup check reached an openccu-lite box or daemon with a self-signed certificate, but the
+  running entry used Home Assistant's shared session, which verifies, and every request failed with
+  `CERTIFICATE_VERIFY_FAILED`. The entry now uses the shared session that matches its setting.
+- **System variables and programs survive a backend that serves no hub.** On openccu-lite without its Logic
+  add-on, openccu-loom reports no system variables or programs; their entities stay registered (unavailable)
+  under their keys instead of being removed, so they return when the add-on runs. Pinned by a test (#1428).
+- **The panel's own device commands are refused on an openccu-loom entry.** On a loom entry the panel
+  configures devices in openccu-loom's editor, so the 22 WebSocket commands of its own device pages
+  (paramset sessions and writes, form schemas, direct links, import/export, change history, the schedule
+  device list) now answer `not_supported` there instead of serving a second, narrower editor. A CCU entry is
+  unchanged.
+- **Removed six WebSocket commands that no frontend sends:** `homematicip_local/config/copy_paramset`,
+  `config/get_master_profiles`, `config/get_paramset`, `config/get_link_paramset`, `ccu/get_hub_data` and
+  `ccu/reload_device_config`. A custom card that read a paramset, read a link paramset or reloaded a
+  device's configuration through them can use the services `get_paramset`, `get_link_paramset` and
+  `reload_device_config` (or the WebSocket command `config/reload_device_config`), which stay; copying a
+  paramset, master profiles and the hub data have no replacement (#1377).
+- **Fix: the climate schedule editor is readable on phones.** Below 768 px start and end time of a period were
+  drawn on top of each other and some temperatures were cut off, in the climate schedule card and in the panel's
+  schedule page. Each row now has one column per value, and the column headings sit above their values
+  (SukramJ/homematicip-local-frontend#124).
+- **What the backend offers, per entry.** The diagnostics of an entry contain `feature_overview`: which system is
+  connected (CCU, OpenCCU, OpenCCU HA app, CCU-Jack, Homegear, or on openccu-loom also OpenCCU Lite), whether each
+  feature is available right now, why not and what would unlock it, and whether its values are pushed or polled.
+  Both backends report it in the same shape. The configuration panel reads it through the new WebSocket command
+  `homematicip_local/integration/get_feature_overview`, which also carries the feature catalog to compare against
+  the other systems
+- **Backend features in the configuration panel.** The Integration tab shows which system the entry talks to, on
+  which connection, how many features are available and how many are pushed or polled. "Show all features" lists
+  every feature with its state, push or poll and the poll interval, why a missing one is missing and what would
+  unlock it, next to what the own system offers directly and via openccu-loom; "Compare all systems" adds every
+  other system ([frontend#151](https://github.com/SukramJ/homematicip-local-frontend/pull/151))
+- **Fix: "Dauerhaft" in the device schedule editor.** A schedule entry set to "Dauerhaft" could not be saved, and
+  ticking "Dauerhaft" sent no duration, so the device kept its old one. The editor now reads and writes
+  `permanent`, shows it as "Dauerhaft", and accepts 31 s, 31 min and 3100 ms
+  ([frontend#152](https://github.com/SukramJ/homematicip-local-frontend/pull/152),
+  [frontend#153](https://github.com/SukramJ/homematicip-local-frontend/pull/153))
+
+### Documentation
+
+- **The user documentation has its own site:** [sukramj.dev/homematicip_local](https://sukramj.dev/homematicip_local/),
+  in English and German. It used to live in aiohomematic's documentation, which could not cover the openccu-loom
+  backend; the old pages there redirect to the new ones. New: a page on setting up and running the openccu-loom
+  backend, with its own troubleshooting section (#1436).
+- **The backend feature matrix is generated** from the feature catalog of openccu-data, with one table for the direct
+  connection and one for openccu-loom, conditions included; it replaces the hand-written table
+
+### Dependencies
+
+#### Bump aiohomematic to [2026.12.12](https://github.com/SukramJ/aiohomematic/compare/2026.11.11...2026.12.12)
+
+- `central.feature_overview`: the backend variant and the runtime state of every catalog feature, read by the
+  diagnostics and the new WebSocket command above
+
+- **Breaking for HmIP-WGT, HmIP-WGT-A, HmIP-WGTC and HmIP-WGTC-A with sub devices enabled:** a channel joins a
+  channel group only if its type fits, as on the openccu-loom backend. The key and switch channels of these displays
+  are no longer part of the backlight's dimmer group, so the device has no sub devices any more and their entities
+  belong to the device itself. The then empty sub device stays in the device list and can be deleted
+- **HmIP-WGT, HmIP-WGT-A, HmIP-WGTC, HmIP-WGTC-A:** the switch on channel 4 loses "ch4" in its name, with or without
+  sub devices
+- **HmIP-LSC (direct-CCU backend):** the three schedule switches of the week profile channel 2 are no longer created
+  and are removed with the other entities the device no longer has
+
+- **Fix: the firmware update entity follows a firmware change again.** After a device firmware update the entity kept
+  the old installed version and "update available" until it was updated by hand or the integration was reloaded
+- **Fix: a failed bulk value fetch no longer leaves all devices unavailable.** One value the CCU returns in an
+  unexpected form (e.g. an ENUM stored by name) made the whole bulk result invalid; the values are now read one by one
+  instead (#1448)
+- **Fix: a whole number written to a FLOAT configuration parameter is stored.** The configuration panel sent `32` as
+  an integer, which the CCU did not store for a FLOAT parameter such as `REFERENCE_RUNNING_TIME_TOP_BOTTOM`; the value
+  fell back after saving, while `32.1` was stored
+  ([#1456](https://github.com/SukramJ/homematicip_local/issues/1456))
+- **Fix: schedule entries set to "permanent" in the CCU are shown again.** The CCU's "Dauerhaft" was read as `31h`
+  and the entry dropped, so `get_schedule` returned an empty schedule; it now reads back as `duration: permanent`, and
+  `permanent` can be written. The same applies to `ramp_time`
+  ([#1461](https://github.com/SukramJ/homematicip_local/issues/1461))
+- **Fix: schedule entries with a duration or ramp time of factor 31 below one hour are shown again.** The CCU accepts
+  31 at every time base, for example 31 seconds; such an entry was dropped from `get_schedule`. It now reads back and
+  can be written as `31s`, `31min` and so on; only 31 hours stays "Dauerhaft" (`permanent`). An entry whose time value
+  cannot be read at all is kept with `duration` / `ramp_time` set to `null` and a warning in the log
+- **Fix: the battery level of the HmIP-RCB1 is calculated for its single AAA cell.** It was calculated for two cells,
+  so a fresh battery showed about 26 %
+  ([#1473](https://github.com/SukramJ/homematicip_local/issues/1473))
+- **Fix: the connection recovers fully after a CCU outage of several minutes.** The central could stay stuck in
+  recovery although all interfaces were connected again, the reported connection problem could stay visible until a
+  reload, and one recovered interface could end the retries of another. Lost and restored connections now also appear
+  as incidents in the diagnostics
+- **Fix: HmIP dimmers no longer flip back right after a command.** A device such as the HmIP-DRG-DALI reports the
+  previous level once more before the new one, so the light briefly showed the old state and a quick turn-off in that
+  moment was lost
+
+- **Experimental, opt-in: system variable values arrive when they change** instead of with the next scan. The new
+  optional setting `SYSVAR_VALUE_CHANGE` (advanced options → optional settings, direct-CCU backend) long-polls the
+  CCU's JSON-RPC `ValueChange.*` API; the periodic scan keeps running. A CCU without that API falls back to the scan
+  alone; OpenCCU has it since release 3.89.16.20261223
+- Routine dependency and tooling bumps
+
+#### Bump openccu-loom-client to [2026.12.13](https://github.com/SukramJ/openccu-loom-client/compare/2026.11.15...2026.12.13)
+
+- `central.diagnoses` and `DiagnosesChangedEvent`: the daemon's open diagnoses, read by the Repairs above
+- `central.get_public_diagnostic_report`: the public report a diagnosis names, read by the diagnostics download
+- **Fix:** the `force_device_availability` action works on the openccu-loom backend; before, it did nothing there
+- **Fix:** `homematic.device_availability` events are fired on the openccu-loom backend, so the "Reactivate" and
+  "Persistent notification" blueprints work there
+
+- `central.feature_overview` on the openccu-loom backend, from the daemon's feature map and catalog
+- Wire bindings for openccu-loom 0.119.0 (API 21.6.0)
+- A per-device "last seen" data point, mapped to the sensor above
+
+- **Fix:** the `update_device_firmware_data` action re-reads the firmware on the openccu-loom backend; before, it
+  changed nothing there
+
+- For the openccu-loom backend (Beta) only; no runtime effect on the direct-CCU backend, where the client is not loaded
+- **Hub entities keep their keys when the system moves to new hardware.** Since openccu-loom 0.112.0 the daemon
+  keys system variables, programs, internal and virtual-remote entities on the central's key anchor (`key_serial`),
+  which keeps the first serial the central resolved — for example on a move from a CCU to openccu-lite. The client
+  now keys them the same way; before, it took the live serial, so after a move its keys no longer matched the
+  daemon's. An older daemon reports no anchor, and the live serial is used as before
+- Wire bindings for openccu-loom 0.112.0 (API 20.4.0), including the new connection-recovery stages
+- **Fix:** the device editor finds the central by its key anchor, so it keeps working for an entry keyed on the
+  anchor after a move to new hardware
+- Discovery reads the key anchors a daemon announces (TXT `keys`), which recognise a moved central
+- **Fix:** with certificate verification switched off, requests and the event stream skip the check also over
+  the session Home Assistant hands in; before, they verified anyway and failed against a self-signed certificate
+- **Firmware updates show up right away.** When the daemon reports a changed firmware record (openccu-loom 0.114.0
+  or newer), the device's update entity shows a newly offered version, a running installation or the installed
+  version at once instead of at its next poll. A manual refresh of the entity updates it the same way
+
+#### Bump aiohomematic-config to [2026.12.0](https://github.com/SukramJ/aiohomematic-config/compare/2026.11.1...2026.12.0)
+
+- Raises its aiohomematic floor to 2026.12.5; no functional change
+
+#### Bump openccu-data to `2026.12.8`
+
+- The feature catalog behind the overview and the documentation's feature matrix
+- The diagnosis catalogue behind the Repairs texts above
+
 # Version 2.13.0.1 (fork martinhoess/homematicip_local)
 
 - **Virtual remotes can be switched off.** New option `virtual_remotes_enabled` in the advanced setup and
@@ -125,10 +373,9 @@
   openccu-loom UI. With openccu-loom 0.111.0 or later the panel now shows the link's profile page and the
   link wizard inside the editor, and keeps the page in its address, so a reload returns to it. An older
   daemon keeps the previous behaviour (SukramJ/openccu-loom#1192).
-
 ### Dependencies
 
-#### Bump aiohomematic to [2026.11.10](https://github.com/SukramJ/aiohomematic/compare/2026.11.2...2026.11.11)
+#### Bump aiohomematic to [2026.11.11](https://github.com/SukramJ/aiohomematic/compare/2026.11.2...2026.11.11)
 
 - **Support for new devices:** thermostats HmIP-WT, KW-STATH, KW-UKETRV, HmIPW-WGT and HmIPW-WGTC, dimmers
   HmIP-WUA, ELV-SH-WUA and HmIP-UDI-PB2

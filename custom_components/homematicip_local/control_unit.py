@@ -142,6 +142,7 @@ from .const import (
     ISSUE_TYPE_CLIENT,
     ISSUE_TYPE_CONNECTION,
 )
+from .diagnosis_repairs import DiagnosisRepairs
 from .mqtt import MQTTConsumer
 from .repairs import REPAIR_CALLBACKS
 from .support import (
@@ -158,8 +159,12 @@ from .support import (
 )
 
 if TYPE_CHECKING:
+    from openccu_data.diagnosis import DiagnosisObject
     from openccu_loom_client.compat.aiohomematic.central import CentralConfig as LoomCentralConfig
-    from openccu_loom_client.compat.aiohomematic.central.events import SystemInformationChangedEvent
+    from openccu_loom_client.compat.aiohomematic.central.events import (
+        DiagnosesChangedEvent,
+        SystemInformationChangedEvent,
+    )
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -304,15 +309,26 @@ class BaseControlUnit:
         """Return the Homematic(IP) Local config entry id."""
         return self._entry_id
 
+    @property
+    def open_diagnoses(self) -> Mapping[str, DiagnosisObject]:
+        """
+        Return the central's open diagnoses keyed by ``key`` (openccu-loom ADR 0098).
+
+        Only a central that publishes diagnoses has ``diagnoses`` (the
+        openccu-loom compat central); any other has none open.
+        """
+        diagnoses: Mapping[str, DiagnosisObject] = getattr(self._central, "diagnoses", {})
+        return diagnoses
+
     def device_configuration_url(self, *, address: str, interface_id: str) -> str | None:
         """
         Return the "Configure" target for a device page, or ``None``.
 
         The two backends answer differently because they own different
         editors. On the direct-CCU backend that is this integration's own
-        config panel. On openccu-loom the panel is not registered at all —
-        the daemon's Config UI covers the same ground for every CCU it
-        serves — so the link points there instead.
+        config panel. On openccu-loom the integration's own device pages
+        answer ``not_supported`` — the daemon's Config UI covers the same
+        ground for every CCU it serves — so the link points there instead.
 
         The loom address is the daemon's own answer (``config_ui_url``,
         from the operator's ``north.rest.public_url``) before it is a
@@ -381,10 +397,16 @@ class BaseControlUnit:
             # Don't catch - let it propagate to trigger reauth
             raise
         except BaseHomematicException as ex:
-            if is_loom_box_gate_error(ex):
-                # The box refused the box token: pairing again is the only
-                # way out, which is what reauthentication offers.
+            if is_loom_credential_refused(ex):
+                # The box or the daemon refused the token: another token is
+                # the only way out, which is what reauthentication offers.
                 raise AuthFailure(str(ex)) from ex
+            if is_loom_transport_error(ex):
+                # The compat central has stopped itself before re-raising, so
+                # swallowing this would leave a loaded entry with a stopped
+                # central. Setup maps it: an incompatible daemon stops with an
+                # error, an unreachable one is retried.
+                raise
             _LOGGER.warning(
                 "START_CENTRAL: Failed to start central unit for %s: %s",
                 self._instance_name,
@@ -415,6 +437,11 @@ class ControlUnit(BaseControlUnit):
             name="homematicip_local"
         )
         self._orphan_cleanup_unsub: CALLBACK_TYPE | None = None
+        self._diagnosis_repairs: Final = DiagnosisRepairs(
+            hass=self._hass,
+            entry_id=self._entry_id,
+            notifications_enabled=self._enable_system_notifications,
+        )
 
     def ensure_central_device_exists(self) -> str:
         """
@@ -530,12 +557,22 @@ class ControlUnit(BaseControlUnit):
             # Only the loom backend re-reads system information at runtime;
             # aiohomematic reads it once and has no such event. Imported lazily
             # like every loom-client reference, so the ccu path does not need it.
-            from openccu_loom_client.compat.aiohomematic.central.events import SystemInformationChangedEvent  # noqa: PLC0415
+            from openccu_loom_client.compat.aiohomematic.central.events import (  # noqa: PLC0415
+                DiagnosesChangedEvent,
+                SystemInformationChangedEvent,
+            )
 
             self._subscription_group.subscribe(
                 event_type=SystemInformationChangedEvent,
                 event_key=self._central.name,
                 handler=self._on_system_information_changed,
+            )
+            # Only a central that publishes diagnoses sends this event; the
+            # reconcile itself does not depend on the backend.
+            self._subscription_group.subscribe(
+                event_type=DiagnosesChangedEvent,
+                event_key=self._central.name,
+                handler=self._on_diagnoses_changed,
             )
         self._async_add_central_to_device_registry()
         await super().start_central()
@@ -545,6 +582,10 @@ class ControlUnit(BaseControlUnit):
         # re-evaluate. The loom backend in particular reaches its running state
         # without emitting a state event, so nothing else would.
         self._async_signal_central_state_changed()
+        # Reconcile once against the open set the central holds now: on a
+        # backend without diagnoses that is the empty set, which withdraws the
+        # diagnosis issues a previous session or another backend left behind.
+        self._diagnosis_repairs.reconcile(open_set=self.open_diagnoses)
         if self._enable_mqtt:
             self._mqtt_consumer = MQTTConsumer(hass=self._hass, central=self._central, mqtt_prefix=self._mqtt_prefix)
             await self._mqtt_consumer.subscribe()
@@ -659,6 +700,10 @@ class ControlUnit(BaseControlUnit):
             # install-mode data points), so the per-singleton accounting below
             # cannot be built. Skip the sweep until the loom adapter models the
             # full hub surface rather than risk deleting still-valid entries.
+            # It also keeps system variables and programs while the backend
+            # serves no hub (openccu-lite without its Logic add-on): a CCU that
+            # moved there gets them back under the same keys once the add-on
+            # runs. A sweep for the loom backend must keep that guarantee.
             _LOGGER.debug("Skipping orphan entity registry cleanup: not supported on the loom backend")
             return
 
@@ -1387,6 +1432,10 @@ class ControlUnit(BaseControlUnit):
                     event_data=event_data,
                 )
 
+    async def _on_diagnoses_changed(self, *, event: DiagnosesChangedEvent) -> None:
+        """Reconcile the diagnosis Repairs against the central's new open set."""
+        self._diagnosis_repairs.reconcile(open_set=event.open)
+
     async def _on_optimistic_rollback(self, event: OptimisticRollbackEvent) -> None:
         """Handle optimistic rollback event from aiohomematic."""
         if not self._enable_system_notifications:
@@ -1756,7 +1805,11 @@ class ControlConfig:
             verify_tls=self._verify_tls,
             token=self._loom_token,
             serial=self._serial,
-            client_session=aiohttp_client.async_get_clientsession(self.hass),
+            # HA's shared session verifies certificates; an entry with the
+            # check off (an openccu-lite box serves a self-signed one) gets the
+            # shared session that does not, so the session agrees with the
+            # per-request certificate setting the client derives from verify_tls.
+            client_session=aiohttp_client.async_get_clientsession(self.hass, verify_ssl=self._verify_tls),
             # Sysvar/program marker filtering and enabled-by-default are
             # resolved daemon-side, so this backend threads no markers
             # through the way the direct-CCU path does. The versions that
@@ -1791,20 +1844,36 @@ def loom_box_kwargs(*, data: Mapping[str, Any]) -> LoomBoxKwargs:
     return {"box_token": box_token}
 
 
-def is_loom_box_gate_error(exc: BaseException) -> bool:
+def is_loom_credential_refused(exc: BaseException) -> bool:
     """
-    Return whether ``exc`` is the openccu-lite box gate refusing the box token.
+    Return whether ``exc`` is the openccu-lite box or the daemon refusing the token.
 
-    That never clears on its own — the token is revoked, expired, or lacks the
-    add-on's scope — so the entry goes through reauthentication to pair with
-    the box again. Imported lazily like every loom-client reference; without
-    the package nothing is a gate error.
+    The box gate (box token revoked, expired, or lacking the add-on's scope)
+    and the daemon (401: token unknown; 403: token lacks the role) refuse a
+    token that never clears on its own, so the entry goes through
+    reauthentication. Imported lazily like every loom-client reference;
+    without the package nothing is a refusal.
     """
     try:
-        from openccu_loom_client import LoomBoxGateError  # noqa: PLC0415
+        from openccu_loom_client import LoomAuthError, LoomBoxGateError, LoomForbiddenError  # noqa: PLC0415
     except ImportError:
         return False
-    return isinstance(exc, LoomBoxGateError)
+    return isinstance(exc, LoomAuthError | LoomBoxGateError | LoomForbiddenError)
+
+
+def is_loom_transport_error(exc: BaseException) -> bool:
+    """
+    Return whether ``exc`` is a loom-client transport failure.
+
+    Covers the unreachable daemon and its subclass, the incompatible daemon.
+    Check :func:`is_loom_credential_refused` first: the box gate's refusal is a
+    transport error too. Without the package nothing is a transport error.
+    """
+    try:
+        from openccu_loom_client import LoomTransportError  # noqa: PLC0415
+    except ImportError:
+        return False
+    return isinstance(exc, LoomTransportError)
 
 
 def _loom_client_version() -> str:
